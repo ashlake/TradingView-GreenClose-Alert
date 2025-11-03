@@ -1,0 +1,60 @@
+//@version=6
+indicator("Green Close • Vol > Avg% • Body xN • EMA filter • Alert", overlay=true)
+
+//=== Inputs
+// Объём
+lenVol   = input.int(20, "Длина среднего объёма", minval=1)
+volAvgTy = input.string("SMA", "Тип среднего объёма", options=["EMA","SMA","None"])  // по умолчанию SMA
+pctOver  = input.float(20.0, "Процент выше среднего, %", minval=0.0, step=0.1, tooltip="20% ⇒ объём ≥ 1.2 × среднее")
+
+// Тело
+bodyM     = input.int(10, "m: окно среднего тела (по закрытым)", minval=1)
+bodyAvgTy = input.string("EMA", "Тип среднего тела", options=["EMA","SMA","None"])
+bodyN     = input.float(1.0, "n: тело ≥ n × среднее", minval=0.1, step=0.1)
+
+// Фильтр по цене относительно EMA
+emaFilter = input.string("None", "Свеча закрылась выше…", options=["None","EMA20","EMA50"])
+
+// Отображение
+showText  = input.bool(false, "Показывать текст под меткой?")
+
+//=== Series: объём
+volAvgSeries = volAvgTy=="EMA" ? ta.ema(volume, lenVol) : volAvgTy=="SMA" ? ta.sma(volume, lenVol) : na
+volPass      = volAvgTy=="None" ? true : volume >= volAvgSeries * (1.0 + pctOver/100.0)
+
+//=== Series: тело
+bodySize     = math.abs(close - open)
+bodyAvgRaw   = bodyAvgTy=="EMA" ? ta.ema(bodySize, bodyM) : bodyAvgTy=="SMA" ? ta.sma(bodySize, bodyM) : na
+avgBodyPrev  = bodyAvgTy=="None" ? na : bodyAvgRaw[1]  // строго по закрытым барам
+bodyPass     = bodyAvgTy=="None" ? true : (not na(avgBodyPrev) and bodySize >= bodyN * avgBodyPrev)
+
+//=== EMA filter (цена)
+ema20  = ta.ema(close, 20)
+ema50  = ta.ema(close, 50)
+pricePass = emaFilter=="None" ? true : emaFilter=="EMA20" ? close>ema20 : close>ema50
+
+//=== Trigger (только на закрытии)
+isGreen  = close > open
+trigger  = barstate.isconfirmed and isGreen and volPass and bodyPass and pricePass
+
+//=== Visual
+textOpacity = showText ? 0 : 100
+plotshape(trigger, title="Trigger mark", style=shape.triangleup, location=location.belowbar,
+          size=size.tiny, color=color.new(color.lime, 0),
+          textcolor=color.new(color.white, textOpacity), text="Vol>Avg% & Body×N & EMA")
+
+//=== Alerts
+alertcondition(trigger, "Green close + Vol>Avg% + Body×N + EMA",
+               "Green close + volume above Avg% + body≥N×avg + close>EMA filter")
+
+if trigger
+    emaName = emaFilter=="None" ? "None" : emaFilter
+    emaVal  = emaFilter=="EMA20" ? ema20 : emaFilter=="EMA50" ? ema50 : na
+    thVol   = volAvgTy=="None" ? na : volAvgSeries*(1+pctOver/100.0)
+    msg = str.format(
+      "✅ {0} {1}\nGreen close. close={2} > {3}={4}\nVol={5}; Avg({6},{7})={8}; Th={9}(+{10}%)\nBody={11}; AvgBody({12},m={13})={14}; Th={15}×avg",
+      syminfo.ticker, timeframe.period,
+      str.tostring(close), emaName, str.tostring(emaVal),
+      str.tostring(volume), volAvgTy, str.tostring(lenVol), str.tostring(volAvgSeries), str.tostring(thVol), str.tostring(pctOver),
+      str.tostring(bodySize), bodyAvgTy, str.tostring(bodyM), str.tostring(avgBodyPrev), str.tostring(bodyN))
+    alert(msg, alert.freq_once_per_bar_close)
